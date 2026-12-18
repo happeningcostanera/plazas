@@ -59,6 +59,10 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 .btn-ghost{background:transparent;border:1px solid var(--border2);color:var(--text2)}
 /* CHECKLIST PREVIOS */
 .checklist-pasos{background:var(--bg);border:1px solid var(--border2);border-radius:10px;overflow:hidden;margin-bottom:14px}
+.checklist-header.toggle{display:flex;justify-content:space-between;align-items:center;cursor:pointer;user-select:none}
+.checklist-header.toggle:hover{color:var(--text2,var(--text3))}
+.checklist-pasos.colapsado .cpaso{display:none}
+.checklist-pasos.colapsado .checklist-header{border-bottom:none}
 .checklist-header{font-size:9px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.6px;padding:8px 12px 6px;border-bottom:1px solid var(--border)}
 .cpaso{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .15s}
 .cpaso:last-child{border-bottom:none}
@@ -86,6 +90,8 @@ input[type=text]:focus{border-color:var(--gold)}
 .person-actions{display:flex;gap:5px;align-items:center;flex-shrink:0;flex-wrap:wrap}
 .restricciones-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
 .rest-tag{display:inline-flex;align-items:center;gap:3px;font-size:10px;background:rgba(176,90,16,.2);border:1px solid var(--orange);color:#e8903a;border-radius:4px;padding:2px 6px}
+.rest-tag.perm-tag{background:rgba(74,143,58,.2);border-color:var(--green);color:var(--green2)}
+.rest-tag.perm-tag button{color:var(--green2)}
 .rest-tag button{background:none;border:none;color:#e8903a;cursor:pointer;font-size:11px;padding:0}
 /* SECTORES CONFIG */
 .sector-cfg-row{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:10px}

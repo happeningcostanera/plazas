@@ -340,6 +340,16 @@
   </div>
 </div>
 
+<!-- POPUP PLAZAS PERMITIDAS -->
+<div id="perm-overlay" class="overlay" onclick="cerrarPermitidas()">
+  <div class="popup-box" onclick="event.stopPropagation()">
+    <div class="popup-title" id="perm-title">Plazas permitidas</div>
+    <div class="popup-sub">Si cargás alguna, este mozo SOLO puede ir a esas plazas</div>
+    <div id="perm-opciones"></div>
+    <button class="btn btn-ghost" style="width:100%;margin-top:8px" onclick="cerrarPermitidas()">Cerrar</button>
+  </div>
+</div>
+
 <!-- POPUP COMENTARIO -->
 <div id="comentario-overlay" class="overlay" onclick="cerrarComentario()">
   <div class="popup-box" onclick="event.stopPropagation()">

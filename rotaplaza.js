@@ -36,9 +36,20 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
   const restKey = turnoValido ? "restricciones_" + turno : "restricciones";
   const REST_KEYS = ["restricciones","restricciones_manana","restricciones_noche"];
   function getRest(m) { return (restKey in m ? m[restKey] : m.restricciones) || []; }
-  // Quita slots de las restricciones de todos los turnos (para eliminar sectores/subsectores)
+  // Plazas permitidas por turno (complemento de las restricciones): si el mozo tiene alguna cargada, SOLO puede ir a esas.
+  // Lista vacía = sin límite. No hay campo legado compartido: nace por turno.
+  const permKey = turnoValido ? "permitidas_" + turno : "permitidas";
+  const PERM_KEYS = ["permitidas","permitidas_manana","permitidas_noche"];
+  function getPerm(m) { return m[permKey] || []; }
+  // Una plaza es válida para el mozo si no está restringida y, de tener permitidas, está entre ellas
+  function puedeIr(m,slotId) {
+    if(getRest(m).includes(slotId)) return false;
+    const perm=getPerm(m);
+    return perm.length===0||perm.includes(slotId);
+  }
+  // Quita slots de las restricciones y permitidas de todos los turnos (para eliminar sectores/subsectores)
   function limpiarRestTodos(m,quitar,upd) {
-    REST_KEYS.forEach(k=>{
+    [...REST_KEYS,...PERM_KEYS].forEach(k=>{
       if(!Array.isArray(m[k])) return;
       const rests=m[k].filter(r=>!quitar(r));
       if(rests.length!==m[k].length) upd[k]=rests;
@@ -346,11 +357,24 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
     </div>`;
   }
 
+  // Panel de pasos previos: abierto para trabajar, contraído (una línea) con la plaza confirmada.
+  // El clic del usuario manda, pero solo mientras no cambie el estado de confirmación.
+  let pasosManual=null; // {bloq:boolean, abierto:boolean}
+  function pasosAbiertos() {
+    if(pasosManual&&pasosManual.bloq===formacionBloqueada) return pasosManual.abierto;
+    return !formacionBloqueada;
+  }
+  window.togglePasosPrevios = function() {
+    pasosManual={bloq:formacionBloqueada,abierto:!pasosAbiertos()};
+    renderPasosPrevios();
+  };
+
   function renderPasosPrevios() {
     const el=document.getElementById("pasos-previos");
     if(!el) return;
     const mDisp=mozos.filter(m=>isDisp(m));
     const conRestr=mDisp.filter(m=>getRest(m).length>0);
+    const conPerm=mDisp.filter(m=>getPerm(m).length>0);
     const conFija=mDisp.filter(m=>m.plazaFija);
     const slots=getSlots();
     const slotIdsNormales=slots.map(s=>s.slotId);
@@ -359,8 +383,12 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
     const manualesHoy=Object.keys(asignaciones).filter(id=>slotIdsNormales.includes(id)&&!fijasSlotIds.has(id));
 
     // Paso 1: restricciones
-    const p1ok=conRestr.length>0;
-    const p1txt=p1ok?`${conRestr.length} mozo${conRestr.length!==1?"s":""} ✓`:"sin definir ⚠";
+    // Un mozo puede tener de las dos (🚫 y 🚧); se cuentan por separado
+    const p1ok=conRestr.length>0||conPerm.length>0;
+    const p1partes=[];
+    if(conRestr.length>0) p1partes.push(`🚫 ${conRestr.length} mozo${conRestr.length!==1?"s":""}`);
+    if(conPerm.length>0) p1partes.push(`🚧 ${conPerm.length} mozo${conPerm.length!==1?"s":""}`);
+    const p1txt=p1ok?`${p1partes.join(" · ")} ✓`:"sin definir ⚠";
 
     // Paso 2: plazas fijas permanentes (📌 en Personal)
     const p2ok=conFija.length>0;
@@ -380,14 +408,18 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
         ?`faltan ${deficit} mozo${deficit!==1?"s":""} ⚠`
         :`sobran ${-deficit} mozo${-deficit!==1?"s":""} ⚠`;
 
+    // Resumen para la línea contraída: las advertencias no quedan escondidas
+    const abierto=pasosAbiertos();
+    const nWarn=[p1ok,p4ok].filter(ok=>!ok).length;
+    const resumen=nWarn>0?`${nWarn} paso${nWarn!==1?"s":""} con advertencia ⚠`:"4 pasos ✓";
     el.innerHTML=`
-      <div class="checklist-pasos">
-        <div class="checklist-header">Antes de generar — verificá estos pasos</div>
+      <div class="checklist-pasos${abierto?"":" colapsado"}">
+        <div class="checklist-header toggle" onclick="togglePasosPrevios()" title="${abierto?"Contraer":"Ver los pasos"}"><span>Antes de generar${abierto?" — verificá estos pasos":" · "+resumen}</span><span class="chk-flecha">${abierto?"▾":"▸"}</span></div>
         <div class="cpaso" onclick="switchTab('personal',document.querySelector('.tab-btn:nth-child(2)'))">
           <div class="cpaso-num ${p1ok?'ok':'warn'}">1</div>
           <div class="cpaso-body">
-            <div class="cpaso-title">Restricciones en Personal</div>
-            <div class="cpaso-desc">Sectores que cada mozo no puede cubrir</div>
+            <div class="cpaso-title">Restricciones y plazas permitidas en Personal</div>
+            <div class="cpaso-desc">🚫 plazas que el mozo no puede cubrir · 🚧 plazas a las que está limitado</div>
           </div>
           <div class="cpaso-estado ${p1ok?'ok':'warn'}">${p1txt}</div>
         </div>
@@ -450,11 +482,35 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
     const el=document.getElementById("aviso-global");
     const slots=getSlots();
     const mozosLibres=mozos.filter(m=>isDisp(m)&&!Object.values(asignaciones).some(a=>a.mozoId===m.id));
-    const conflictos=slots.filter(sl=>!asignaciones[sl.slotId]&&mozosLibres.length>0&&mozosLibres.every(m=>getRest(m).includes(sl.slotId)));
+    const conflictos=slots.filter(sl=>!asignaciones[sl.slotId]&&mozosLibres.length>0&&mozosLibres.every(m=>!puedeIr(m,sl.slotId)));
     if(conflictos.length>0) {
       const nombres=conflictos.map(sl=>sl.ssNombre||sl.sectorNombre).join(", ");
       el.innerHTML=`<div class="aviso error"><strong>⛔ Conflicto de restricciones</strong>Ningún mozo puede ir a: <strong>${nombres}</strong>.</div>`;
-    } else el.innerHTML="";
+      return;
+    }
+    // Solo si hay plazas permitidas cargadas: ¿alcanza para cubrir todas las plazas libres a la vez?
+    // (cada plaza con algún mozo posible no garantiza una asignación completa: dos mozos "solo A" no cubren A y B)
+    el.innerHTML="";
+    if(!mozosLibres.some(m=>getPerm(m).length>0)) return;
+    const libres=slots.filter(sl=>!asignaciones[sl.slotId]);
+    const cubiertos=maxCoberturaPlazas(mozosLibres,libres);
+    if(cubiertos<libres.length&&mozosLibres.length>=libres.length)
+      el.innerHTML=`<div class="aviso error"><strong>⛔ Plazas permitidas sin solución</strong>Con las restricciones y plazas permitidas actuales solo se pueden cubrir ${cubiertos} de ${libres.length} plazas libres. Revisá los 🚧 y 🚫 del personal.</div>`;
+  }
+  // Máximo de plazas cubribles a la vez (emparejamiento bipartito mozo↔plaza respetando puedeIr)
+  function maxCoberturaPlazas(mozosL,slotsL) {
+    const dueno=new Array(slotsL.length).fill(-1);
+    const probar=(mi,visto)=>{
+      for(let si=0;si<slotsL.length;si++){
+        if(visto[si]||!puedeIr(mozosL[mi],slotsL[si].slotId)) continue;
+        visto[si]=true;
+        if(dueno[si]===-1||probar(dueno[si],visto)){ dueno[si]=mi; return true; }
+      }
+      return false;
+    };
+    let n=0;
+    for(let mi=0;mi<mozosL.length;mi++) if(probar(mi,[])) n++;
+    return n;
   }
 
   function fmtHora(ts) {
@@ -753,19 +809,24 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
         const label=sl?slotLabelHtml(sl):slotId;
         return `<span class="rest-tag">🚫 ${label} <button onclick="quitarRestriccion('${m.id}','${slotId}')">×</button></span>`;
       }).join("");
+      const permTags=getPerm(m).filter(slotId=>allSlots.find(s=>s.slotId===slotId)).map(slotId=>{
+        const sl=allSlots.find(s=>s.slotId===slotId);
+        return `<span class="rest-tag perm-tag">🚧 ${slotLabelHtml(sl)} <button onclick="quitarPermitida('${m.id}','${slotId}')">×</button></span>`;
+      }).join("");
       return `<div class="person-row">
         <span style="font-size:18px">${m.emoji}</span>
         <div class="person-info">
           <div class="person-name ${isDisp(m)?"":"off"}">${m.nombre}</div>
-          <div class="restricciones-tags">${largoTag}${fijaTag}${restTags}</div>
+          <div class="restricciones-tags">${largoTag}${fijaTag}${restTags}${permTags}</div>
         </div>
         <div class="person-actions">
-          <button class="btn ${m.largo?"btn-red":"btn-ghost"}" onclick="toggleLargo('${m.id}',${!m.largo})" title="Largo" style="font-weight:bold">L</button>
-          <button class="btn btn-ghost" onclick="abrirPlazaFija('${m.id}')" title="Plaza fija">📌</button>
-          <button class="btn btn-orange" onclick="abrirRestricciones('${m.id}')">🚫</button>
-          <button class="btn btn-ghost"  onclick="abrirEdicion('mozo','${m.id}')">✏️</button>
+          <button class="btn ${m.largo?"btn-red":"btn-ghost"}" onclick="toggleLargo('${m.id}',${!m.largo})" title="Mozo largo (se asigna aparte, un largo por sector)" style="font-weight:bold">L</button>
+          <button class="btn btn-ghost" onclick="abrirPlazaFija('${m.id}')" title="Plaza fija: siempre va a esta plaza">📌</button>
+          <button class="btn btn-orange" onclick="abrirRestricciones('${m.id}')" title="Restricciones: plazas donde NO puede ir">🚫</button>
+          <button class="btn ${getPerm(m).length?"btn-green":"btn-ghost"}" onclick="abrirPermitidas('${m.id}')" title="Plazas permitidas: SOLO puede ir a estas">🚧</button>
+          <button class="btn btn-ghost"  onclick="abrirEdicion('mozo','${m.id}')" title="Editar nombre y emoji">✏️</button>
           <button class="btn ${isDisp(m)?"btn-gold":"btn-green"}" onclick="toggleMozo('${m.id}',${!isDisp(m)})">${isDisp(m)?"Desactivar":"Activar"}</button>
-          ${dangerMode?`<button class="btn btn-red" onclick="eliminarMozo('${m.id}')">✕</button>`:""}
+          ${dangerMode?`<button class="btn btn-red" onclick="eliminarMozo('${m.id}')" title="Eliminar definitivamente">✕</button>`:""}
         </div>
       </div>`;
     }).join("");
@@ -780,9 +841,9 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
           <div class="person-name ${isDisp(m)?"":"off"}">${m.nombre}</div>
         </div>
         <div class="person-actions">
-          <button class="btn btn-ghost" onclick="abrirEdicionBar('${m.id}')">✏️</button>
+          <button class="btn btn-ghost" onclick="abrirEdicionBar('${m.id}')" title="Editar nombre y emoji">✏️</button>
           <button class="btn ${isDisp(m)?"btn-gold":"btn-green"}" onclick="toggleMozoBar('${m.id}',${!isDisp(m)})">${isDisp(m)?"Desactivar":"Activar"}</button>
-          ${dangerMode?`<button class="btn btn-red" onclick="eliminarMozoBar('${m.id}')">✕</button>`:""}
+          ${dangerMode?`<button class="btn btn-red" onclick="eliminarMozoBar('${m.id}')" title="Eliminar definitivamente">✕</button>`:""}
         </div>
       </div>`).join("");
 
@@ -796,9 +857,9 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
           <div class="person-name ${isDisp(p)?"":"off"}">${p.nombre}</div>
         </div>
         <div class="person-actions">
-          <button class="btn btn-ghost" onclick="abrirEdicionPeon('${p.id}')">✏️</button>
+          <button class="btn btn-ghost" onclick="abrirEdicionPeon('${p.id}')" title="Editar nombre y emoji">✏️</button>
           <button class="btn ${isDisp(p)?"btn-gold":"btn-green"}" onclick="togglePeon('${p.id}',${!isDisp(p)})">${isDisp(p)?"Desactivar":"Activar"}</button>
-          ${dangerMode?`<button class="btn btn-red" onclick="eliminarPeon('${p.id}')">✕</button>`:""}
+          ${dangerMode?`<button class="btn btn-red" onclick="eliminarPeon('${p.id}')" title="Eliminar definitivamente">✕</button>`:""}
         </div>
       </div>`).join("");
   }
@@ -1391,7 +1452,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
       if(mozosPreAsignados.has(m.id)) return;
       if(slotsPreAsignados.has(m.plazaFija)) return;
       if(!slots.find(sl=>sl.slotId===m.plazaFija)) return;
-      if(getRest(m).includes(m.plazaFija)) return;
+      if(!puedeIr(m,m.plazaFija)) return;
       slotsPreAsignados.add(m.plazaFija);
       mozosPreAsignados.add(m.id);
       fijaAsignaciones[m.plazaFija]={mozoId:m.id,desde:Date.now()};
@@ -1546,7 +1607,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
           if(li>=NL||si>=NS) return 0; // dummy
           const largo=largosDisp[li];
           const {sectorId,slotsDelSector}=sectoresCandidatos[si];
-          const slotsValidos=slotsDelSector.filter(sl=>!getRest(largo).includes(sl.slotId));
+          const slotsValidos=slotsDelSector.filter(sl=>puedeIr(largo,sl.slotId));
           if(slotsValidos.length===0) return INF;
           const vecesSector=slotsDelSector.reduce((sum,sl)=>sum+(conteo[largo.id]?.[sl.slotId]||0),0);
           const dist=distanciaGrupo(largo.id,sectorId);
@@ -1565,7 +1626,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
         const largo=largosDisp[largoIdx];
         const {slotsDelSector}=sectoresCandidatos[sectorIdx];
         if(costLargos[largoIdx][sectorIdx]>=INF) return;
-        const slotsValidos2=slotsDelSector.filter(sl=>!getRest(largo).includes(sl.slotId));
+        const slotsValidos2=slotsDelSector.filter(sl=>puedeIr(largo,sl.slotId));
         const slotsPreferidos=slotsValidos2.filter(sl=>sl.slotId!==ultimoSlotPorMozo[largo.id]);
         const pool=slotsPreferidos.length>0?slotsPreferidos:slotsValidos2;
         const slotCandidato=pool.reduce((best,sl)=>(conteo[largo.id]?.[sl.slotId]||0)<(conteo[largo.id]?.[best.slotId]||0)?sl:best);
@@ -1601,11 +1662,11 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
 
       // Construir matriz de costos (mozos en orden circular × slots)
       // Pesos: dist×10000 + penUltimoSlot×12000 + penRepetir×1000 + penDomingo×500 + veces×10 + circularPos
-      // Las restricciones se marcan con INF para excluirlas de la asignación óptima
+      // Las restricciones y las plazas no permitidas se marcan con INF para excluirlas de la asignación óptima
       const mozosCirular = Array.from({length:n}, (_,mi) => mozosLibres[(idx+mi)%n]);
       const costMatrix = mozosCirular.map((mozo,mi) =>
         slotsLibres.map(slot => {
-          if(getRest(mozo).includes(slot.slotId)) return INF;
+          if(!puedeIr(mozo,slot.slotId)) return INF;
           const dist=distanciaGrupo(mozo.id,slot.sectorId);
           const penUltimoSlot=(ultimoSlotPorMozo[mozo.id]===slot.slotId)?1:0;
           const penRepetir=penEvitarRepetir(mozo.id,slot.sectorId);
@@ -1819,9 +1880,11 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
     if(libres.length===0) opc.innerHTML=`<div class="empty">No hay mozos libres.</div>`;
     else opc.innerHTML=libres.map(m=>{
       const rest=getRest(m).includes(slotId);
-      return `<div class="mozo-option ${rest?"restringido":""}" onclick="${rest?`asignarExcepcion('${m.id}')`:`asignarManual('${m.id}')`}">
+      const noPerm=!rest&&!puedeIr(m,slotId);
+      const bloq=rest||noPerm;
+      return `<div class="mozo-option ${bloq?"restringido":""}" onclick="${bloq?`asignarExcepcion('${m.id}')`:`asignarManual('${m.id}')`}">
         <span class="emoji">${m.emoji}</span><span class="mname">${m.nombre}</span>
-        ${rest?`<span class="rest-label">🚫 restringido</span>`:""}
+        ${rest?`<span class="rest-label">🚫 restringido</span>`:""}${noPerm?`<span class="rest-label">🚧 solo otras plazas</span>`:""}
       </div>`;
     }).join("");
     document.getElementById("popup-overlay").classList.add("show");
@@ -1830,7 +1893,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
   window.asignarExcepcion = function(mozoId) {
     const mozo=mozos.find(m=>m.id===mozoId);
     if(!mozo) return;
-    if(confirm(`${mozo.nombre} tiene restricción en esta plaza.\n¿Asignar por esta vez?`)) asignarManual(mozoId);
+    const motivo=getRest(mozo).includes(popupSlotId)?"tiene restricción en esta plaza":"tiene plazas permitidas y esta no está entre ellas";
+    if(confirm(`${mozo.nombre} ${motivo}.\n¿Asignar por esta vez?`)) asignarManual(mozoId);
   };
   window.asignarManual = async function(mozoId) {
     if(!popupSlotId) return;
@@ -1886,6 +1950,11 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
     opc.innerHTML=slots.map(sl=>{
       const label=slotLabelHtml(sl);
       const rest=getRest(mozo).includes(sl.slotId);
+      const enPerm=getPerm(mozo).includes(sl.slotId);
+      if(enPerm) return `<div style="display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;background:var(--bg);border:1px solid var(--green);margin-bottom:6px;opacity:.5">
+        <span style="flex:1;font-size:12px;color:var(--green2)">${label}</span>
+        <span style="font-size:10px;color:var(--green2)">🚧 permitida</span>
+      </div>`;
       return `<div style="display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;background:var(--bg);border:1px solid ${rest?"var(--orange)":"var(--border)"};margin-bottom:6px">
         <span style="flex:1;font-size:12px;color:${rest?"#e8903a":"var(--text)"}">${label}</span>
         <button class="btn ${rest?"btn-orange":"btn-ghost"}" onclick="toggleRestriccion('${mozoId}','${sl.slotId}')">${rest?"Quitar":"Agregar"}</button>
@@ -1904,6 +1973,43 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
   window.quitarRestriccion = async function(mozoId,slotId) {
     const mozo=mozos.find(m=>m.id===mozoId);
     await setDoc(doc(mozosCol,mozoId),{[restKey]:getRest(mozo).filter(r=>r!==slotId)},{merge:true});
+  };
+
+  // ===================== PLAZAS PERMITIDAS =====================
+  let permMozoId=null;
+  window.abrirPermitidas = function(mozoId) {
+    permMozoId=mozoId;
+    const mozo=mozos.find(m=>m.id===mozoId);
+    const slots=getSlots();
+    document.getElementById("perm-title").textContent="🚧 "+mozo.nombre;
+    const opc=document.getElementById("perm-opciones");
+    if(slots.length===0){opc.innerHTML=`<div class="empty">No hay slots activos.</div>`;}
+    else opc.innerHTML=slots.map(sl=>{
+      const label=slotLabelHtml(sl);
+      const rest=getRest(mozo).includes(sl.slotId);
+      const perm=getPerm(mozo).includes(sl.slotId);
+      if(rest) return `<div style="display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;background:var(--bg);border:1px solid var(--orange);margin-bottom:6px;opacity:.5">
+        <span style="flex:1;font-size:12px;color:#e8903a">${label}</span>
+        <span style="font-size:10px;color:#e8903a">🚫 restringida</span>
+      </div>`;
+      return `<div style="display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;background:var(--bg);border:1px solid ${perm?"var(--green)":"var(--border)"};margin-bottom:6px">
+        <span style="flex:1;font-size:12px;color:${perm?"var(--green2)":"var(--text)"}">${label}</span>
+        <button class="btn ${perm?"btn-green":"btn-ghost"}" onclick="togglePermitida('${mozoId}','${sl.slotId}')">${perm?"Quitar":"Agregar"}</button>
+      </div>`;
+    }).join("");
+    document.getElementById("perm-overlay").classList.add("show");
+  };
+  window.cerrarPermitidas = function() { document.getElementById("perm-overlay").classList.remove("show"); permMozoId=null; };
+  window.togglePermitida = async function(mozoId,slotId) {
+    const mozo=mozos.find(m=>m.id===mozoId);
+    let perm=[...getPerm(mozo)];
+    perm=perm.includes(slotId)?perm.filter(r=>r!==slotId):[...perm,slotId];
+    await setDoc(doc(mozosCol,mozoId),{[permKey]:perm},{merge:true});
+    setTimeout(()=>abrirPermitidas(mozoId),50);
+  };
+  window.quitarPermitida = async function(mozoId,slotId) {
+    const mozo=mozos.find(m=>m.id===mozoId);
+    await setDoc(doc(mozosCol,mozoId),{[permKey]:getPerm(mozo).filter(r=>r!==slotId)},{merge:true});
   };
 
   // ===================== PLAZA FIJA =====================
